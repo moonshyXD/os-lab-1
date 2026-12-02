@@ -1,9 +1,8 @@
 MAIN   = report
 LATEX ?= xelatex
 FLAGS  = -interaction=nonstopmode -halt-on-error
-SOURCES = $(wildcard ../src/*.c ../src/*.h) ../src/Makefile
 
-$(MAIN).pdf: $(MAIN).tex preamble.tex titlepage.tex $(wildcard inc/*) $(SOURCES)
+$(MAIN).pdf: $(MAIN).tex preamble.tex titlepage.tex $(wildcard inc/*)
 	$(LATEX) $(FLAGS) $(MAIN).tex
 	$(LATEX) $(FLAGS) $(MAIN).tex
 

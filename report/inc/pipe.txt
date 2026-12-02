@@ -1,0 +1,12 @@
+1419  execve("./parent", ["./parent"], 0x7ffca94c2078 /* 24 vars */) = 0
+1419  pipe2([3, 4], 0)                  = 0
+1420  dup2(3, 0 <unfinished ...>
+1419  write(4, "1 2 3\n", 6 <unfinished ...>
+1419  write(4, "10 -5\n", 6 <unfinished ...>
+1419  write(4, "-2147483648 2147483647\n", 23 <unfinished ...>
+1420  execve("./child", ["./child", "reports/lab2-result.txt"], 0x7ffd6497b018 /* 24 vars */ <unfinished ...>
+1419  wait4(1420,  <unfinished ...>
+1420  write(3, "6\n", 2)                = 2
+1420  write(3, "5\n", 2)                = 2
+1420  write(3, "-1\n", 3)               = 3
+1419  write(1, "child \320\267\320\260\320\262\320\265\321\200\321\210\320\270\320\273\321\201\321\217 \321\201 \320\272"..., 43) = 43
