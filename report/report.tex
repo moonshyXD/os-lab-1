@@ -9,65 +9,263 @@
 \newcommand{\ReportYear}{2026}
 \newcommand{\ReportCourse}{Операционные системы и архитектура компьютера}
 
+\hypersetup{pdftitle={ЛР №1. Системные вызовы Linux в лабораторных работах №2–8},
+  pdfauthor={\ReportStudent},bookmarksopen=true}
+\definecolor{ink}{HTML}{203B50}
+\definecolor{accent}{HTML}{2C656A}
+\definecolor{pale}{HTML}{EEF3F5}
+\renewcommand{\baselinestretch}{1.08}
+\setlength{\emergencystretch}{2em}
+\titleformat{\section}{\Large\bfseries\color{ink}}{}{0pt}{}
+\titleformat{\subsection}{\normalsize\bfseries\color{ink}}{}{0pt}{}
+\newcommand{\fn}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\src}[1]{\par\smallskip{\small\bfseries\color{ink}#1}\par\nobreak}
+\newcommand{\logref}[2]{\par\smallskip{\small\bfseries\color{accent}strace\quad
+  \normalfont\small\fn{#1}\enspace ·\enspace строки #2}\par\nobreak}
+\newcommand{\note}[1]{\vfill{\small\color{ink}\hrule\medskip #1\par}}
+\newcommand{\manual}[2]{\href{https://man7.org/linux/man-pages/man2/#1.2.html}{\texttt{#2}}}
+\fvset{framesep=5pt,formatcom=\linespread{1}\selectfont,rulecolor=\color{ink!55}}
+\RecustomVerbatimEnvironment{code}{Verbatim}{fontsize=\footnotesize}
+\RecustomVerbatimEnvironment{terminal}{Verbatim}{fontsize=\footnotesize,rulecolor=\color{accent}}
+
 \begin{document}
 \input{titlepage}
 
-\section{Условие}
-Составить профиль системных вызовов сторонней программы и объяснить, какую работу выполняет каждая группа вызовов. По завершении курса сопоставить механизмы, применённые в лабораторных работах.
-\section{Метод решения}
-Для профиля выбрана GNU \texttt{ls} из coreutils 9.4. Трасса получена под Linux x86\_64 в WSL2. Для сравнения использованы трассы программы с каналом, многопоточной программы, обмена через отображённый файл, загрузки библиотек и распределённого поиска.
-\section{Профиль GNU ls}
-\subsection{Сценарий и результат}
+\section{ЛР №2. Передача строк через канал}
+\textbf{Цель работы.} Проследить, как программы из ЛР №2–8 обращаются к ядру Linux. Для этого сопоставим строки кода на C с аргументами и результатами 15 системных вызовов в журналах \fn{strace}.
 
-Для наблюдения за системными вызовами выполнена команда из корня проекта:
+Родительский процесс передаёт дочернему строки с целыми числами. Дочерняя программа читает их со стандартного ввода, вычисляет сумму каждой строки и записывает результат в файл.
 
+\src{Создание канала и перенаправление ввода. Файл \fn{src/parent.c}}
+\begin{code}
+109  if (pipe(pipe1) == -1) {
+119  pid_t pid = fork();
+ 22  if (dup2(pipe1[0], STDIN_FILENO) == -1) {
+\end{code}
+\src{Передача данных. Файл \fn{src/pipe_io.c}}
+\begin{code}
+ 13  ssize_t n = write(fd, buf + written, chunk);
+ 55  ssize_t n = read(fd, &c, 1);
+\end{code}
+\logref{report/inc/lab2-trace.txt}{36, 42–45, 88, 96–97, 129}
 \begin{terminal}
-LC_ALL=C strace -o report/inc/ls-trace.txt ls -l report/inc/fixture > report/inc/ls-output.txt
+1419  pipe2([3, 4], 0)                  = 0
+1420  dup2(3, 0 <unfinished ...>
+1419  write(4, "1 2 3\n", 6 <unfinished ...>
+1420  <... dup2 resumed>)               = 0
+1419  <... write resumed>)              = 6
+1420  read(0, "1", 1)                   = 1
+1420  read(0, "\n", 1)                  = 1
+1420  write(3, "6\n", 2)                = 2
+1420  read(0, "", 1)                    = 0
+\end{terminal}
+\subsection{Как строка попала в дочерний процесс}
+Вызову \fn{pipe} соответствует \fn{pipe2} с нулевыми флагами. Родитель с PID 1419 получил дескрипторы 3 для чтения и 4 для записи. После \fn{fork} дочерний процесс 1420 вызвал \fn{dup2}. Теперь его дескриптор 0 указывает на читающий конец канала.
+
+Функция \fn{send_commands} передала строку в \fn{write_all} (\fn{parent.c}, строка 49). Вызов \fn{write} записал все 6 байт, включая перевод строки. В \fn{child.c} на строке 51 функция \fn{read_line} читает по одному байту. В конце потока \fn{read} вернул 0.
+
+После перенаправления ввода дочерний процесс освободил дескриптор 3. При открытии файла результата он снова получил номер 3 (\fn{child.c}, строка 80). Через \fn{write_all} на строке 39 программа записала два байта (\fn{6\n}).
+
+\note{Пути даны от корня каждой ЛР. Слева в трассе указан PID или TID. Метки \fn{unfinished} и \fn{resumed} связывают части одного вызова. В выборках опущены промежуточные события и часть меток времени. Длинные аргументы сокращены многоточием.}
+
+\clearpage
+\section{ЛР №3. Потоки при свёртке матрицы}
+Программа делит строки матрицы между потоками. При запуске с \mbox{\fn{--threads 4}} основной поток создаёт три рабочих потока, сам обрабатывает часть строк и ждёт окончания остальных вычислений.
+
+\src{Запуск и ожидание потоков. Файл \fn{src/filter.c}}
+\begin{code}
+ 74  int error = start_workers(tasks, count, &main_task, &started);
+ 76  run_rows(&main_task);
+ 78  int result = join_workers(tasks, started);
+\end{code}
+Внутри \fn{start_workers} каждый поток получает свою структуру \fn{RowTask}. Функция \fn{join_workers} использует сохранённый в ней идентификатор потока.
+\begin{code}
+ 48  int error = pthread_create(&tasks[i].thread, NULL, run_rows, &tasks[i]);
+ 29  int error = pthread_join(tasks[i].thread, NULL);
+\end{code}
+
+\logref{report/inc/strace-full.txt}{209, 247, 263–264}
+\begin{terminal}
+4989  clone3({flags=CLONE_VM|...|CLONE_THREAD|...|CLONE_CHILD_CLEARTID,
+             child_tid=0x78bc1e6fd990, ...} => {parent_tid=[4992]}, 88)
+      = 4992 <0.000135>
+4989  futex(0x78bc1e6fd990, FUTEX_WAIT_BITSET|FUTEX_CLOCK_REALTIME,
+            4992, NULL, FUTEX_BITSET_MATCH_ANY <unfinished ...>
+4989  <... futex resumed>) = 0 <0.004055>
+4992  +++ exited with 0 +++
 \end{terminal}
 
-Каталог содержит файл \texttt{alpha.txt} и вложенный каталог \texttt{nested}. Ключ \texttt{-l} запрашивает подробный список с метаданными. Обычные данные из файлов команда не читает. Программа завершилась с кодом 0; её вывод сохранён в \texttt{report/inc/ls-output.txt}, полная трасса -- в \texttt{report/inc/ls-trace.txt}.
+\subsection{Создание потока}
+При выполнении \fn{pthread_create} библиотека вызывает \fn{clone3}. Флаг \fn{CLONE_VM} задаёт общее адресное пространство, а \fn{CLONE_THREAD} включает новый поток в ту же группу потоков. Поэтому функция \fn{run_rows} может обращаться к исходной матрице и записывать свой диапазон строк в общую матрицу результата.
 
-В сохранённой трассе насчитано 123 системных вызова. Это число обращений в данном запуске, а не время выполнения. Вызовы сгруппированы по их наблюдаемому назначению.
+В строке 209 ядро вернуло идентификатор потока 4992. Два следующих запуска рабочих потоков видны в строках 223 и 237.
 
-\begin{table}[H]
-\caption{Группы системных вызовов GNU ls}
+\subsection{Ожидание результата}
+В строке 247 основной поток 4989 ждёт через \fn{futex}, пока по адресу \fn{0x78bc1e6fd990} хранится значение 4992. Этот адрес совпадает с полем \fn{child_tid} в вызове \fn{clone3}, а ожидаемое значение совпадает с его результатом.
+
+Из-за флага \fn{CLONE_CHILD_CLEARTID} при завершении потока ядро обнуляет поле и будит ожидающий поток. Вызов \fn{futex} вернул 0. Ожидание заняло около 4,06 мс (\fn{0.004055} с).
+
+\note{Связь с кодом библиотеки можно проверить в \href{https://codebrowser.dev/glibc/glibc/nptl/pthread_join_common.c.html\#94}{\fn{glibc/nptl/pthread_join_common.c}}, строки 94–103. Если поток уже завершился, \fn{pthread_join} может обойтись без блокировки в ядре.}
+
+\clearpage
+\section{ЛР №4. Обмен через отображённый файл}
+Как и в ЛР №2, дочерняя программа суммирует числа в строке. Теперь родитель помещает строку в общий файл и сигналом сообщает, что данные готовы. Первая строка содержит \fn{1 2 3} с переводом строки и завершающим нулевым байтом.
+
+\src{Подготовка данных в \fn{publish_line} и чтение в \fn{map_line}. Файл \fn{src/mapping.c}}
+\begin{code}
+ 79  if (ftruncate(fd, length) == -1) {
+ 85  void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+ 89  memcpy(data, line, size);
+ 90  return munmap(data, size);
+
+107  char *data = mmap(NULL, *size, PROT_READ, MAP_SHARED, fd, 0);
+\end{code}
+\src{Уведомление дочернего процесса. Файл \fn{src/parent.c}}
+\begin{code}
+ 72  size_t size = status == STATUS_END_OF_INPUT ? 0 : length + 1;
+ 73  int result = publish_line(fd, line, size);
+ 75  if (result == -1 || kill(child, SIGUSR1) == -1) {
+\end{code}
+
+\logref{report/inc/ipc-trace.txt}{89–92, 96, 98–99}
+\begin{terminal}
+2704543 ftruncate(3</tmp/lab4-wJqD0A>(deleted), 7) = 0
+2704543 mmap(NULL, 7, PROT_READ|PROT_WRITE, MAP_SHARED,
+             3</tmp/lab4-wJqD0A>(deleted), 0) = 0x74e1c8a3a000
+2704543 munmap(0x74e1c8a3a000, 7) = 0
+2704543 kill(2705303, SIGUSR1) = 0
+2705303 mmap(NULL, 7, PROT_READ, MAP_SHARED,
+             3</tmp/lab4-wJqD0A>(deleted), 0) = 0x73c0b82ce000
+2705303 write(4</tmp/tmpuvahnvk3/result.txt>, "6\n", 2) = 2
+2705303 munmap(0x73c0b82ce000, 7) = 0
+\end{terminal}
+
+\subsection{Почему один файл доступен по двум адресам}
+Родитель задаёт размер файла в 7 байт через \fn{ftruncate}. Вызов \fn{mmap} возвращает адрес области, доступной для чтения и записи. Функция \fn{memcpy} копирует строку прямо в память. Флаг \fn{MAP_SHARED} делает изменения видимыми через другие отображения этого участка файла.
+
+Вызов \fn{munmap} убирает область из адресного пространства родителя. Затем \fn{kill} отправляет процессу 2705303 сигнал \fn{SIGUSR1}. Дочерний процесс вызывает \fn{map_line} (\fn{child.c}, строка 60) и получает собственный адрес для чтения тех же семи байт.
+
+Сумму 6 программа выводит через \fn{fprintf} и \fn{fflush} (\fn{child.c}, строка 26). В трассе это запись двух байт в файл результата через \fn{write}.
+
+\note{Пометка \fn{(deleted)} означает, что родитель удалил имя временного файла из каталога. Оба процесса продолжают работать с открытым файлом через дескриптор 3.}
+
+\clearpage
+\section{ЛР №5. Смена динамической библиотеки}
+Программа \fn{runtime} начинает работу с \fn{libforward.so}. По команде \fn{0} она переключается на \fn{libcentral.so}. В результате меняются алгоритмы вычисления производной и подсчёта простых чисел. Процесс с PID 2729673 продолжает работу.
+
+\src{Обработка команды. Файл \fn{src/commands.c}}
+\begin{code}
+ 57  if (strcmp(command, "0") == 0 && *first == '\0' && switch_library != NULL) {
+ 58      return switch_library();
+\end{code}
+\src{Выбор, загрузка и освобождение библиотеки. Файл \fn{src/runtime.c}}
+\begin{code}
+ 64  const int result = load_library(1U - active_index);
+ 40  void *candidate = dlopen(library_paths[index], RTLD_NOW | RTLD_LOCAL);
+ 53  if (library != NULL && close_library(library) != 0) {
+ 18  if (dlclose(handle) != 0) {
+\end{code}
+
+\logref{report/inc/strace-runtime-full.txt}{37, 61, 65–66, 69, 71–72}
+\begin{terminal}
+2729673 mmap(NULL, 16408, PROT_READ, MAP_PRIVATE|MAP_DENYWRITE,
+             3<$LAB/build/libforward.so>, 0) = 0x70202e653000
+2729673 openat(AT_FDCWD<$LAB>, "./build/libcentral.so",
+               O_RDONLY|O_CLOEXEC) = 3<$LAB/build/libcentral.so>
+2729673 mmap(NULL, 16432, PROT_READ, MAP_PRIVATE|MAP_DENYWRITE,
+             3<$LAB/build/libcentral.so>, 0) = 0x70202e64e000
+2729673 mmap(0x70202e64f000, 4096, PROT_READ|PROT_EXEC,
+             MAP_PRIVATE|MAP_FIXED|MAP_DENYWRITE,
+             3<$LAB/build/libcentral.so>, 0x1000) = 0x70202e64f000
+2729673 close(3<$LAB/build/libcentral.so>) = 0
+2729673 munmap(0x70202e653000, 16408) = 0
+2729673 write(1<$LAB/build/runtime.log>,
+              "Active library: ./build/libcentral.so\n", 38) = 38
+\end{terminal}
+
+\subsection{Какая библиотека осталась в памяти}
+При вызове \fn{dlopen} загрузчик открывает файл \fn{libcentral.so} через \fn{openat} и получает дескриптор 3. Через \fn{mmap} он отображает содержимое файла в память. Флаг \fn{PROT_EXEC} разрешает выполнение кода на участке размером 4096 байт.
+
+Затем \fn{close} освобождает дескриптор 3. Отображение новой библиотеки остаётся доступным. Программа проверяет адреса обеих функций в строках 47–49 файла \fn{runtime.c} и только после успешной проверки вызывает \fn{dlclose} для прежней библиотеки.
+
+Аргументы \fn{munmap} совпадают с адресом и длиной первого отображения \fn{libforward.so} в строке 37. Следовательно, процесс освободил именно старую библиотеку. В строке 78 файла \fn{runtime.c} функция \fn{printf} выводит имя новой реализации.
+
+\note{В журнале ЛР №5 обозначение \fn{$LAB} заменяет путь к каталогу проекта. Дескриптор 1 при этом запуске перенаправлен в файл \fn{runtime.log}.}
+
+\clearpage
+\section{ЛР №6–8. Запуск вычислительного узла}
+Менеджер создаёт отдельный процесс для узла 10. Через брокер RabbitMQ узел получает задание найти образец \fn{abra} в строке \fn{abracadabra}. В контрольном запуске поиск вернул позиции 0 и 7.
+
+\src{Запуск процесса и подключение к брокеру. Файлы \fn{src/manager.c} и \fn{src/bus.c}}
+\begin{code}
+183  char *args[] = {"./build/worker", parent, NULL};
+189  int err = posix_spawn(&pid, args[0], &a, NULL, args, environ);
+
+ 20  if (!s || amqp_socket_open_noblock(s, "127.0.0.1", 5672, &timeout)) {
+\end{code}
+\src{Завершение узла в \fn{remove_slot}. Файл \fn{src/manager.c}}
+\begin{code}
+251  kill(n->pid, SIGKILL);
+252  waitpid(n->pid, NULL, 0);
+\end{code}
+
+\logref{report/inc/process-trace.txt}{2–6, 10–12}
+\begin{terminal}
+1688820 clone3({flags=CLONE_VM|CLONE_VFORK|CLONE_CLEAR_SIGHAND,
+                exit_signal=SIGCHLD, ...}, 88 <unfinished ...>
+1688821 execve("./build/worker", ["./build/worker", "1688820"],
+               0x6110c84fd2a0 /* 19 vars */ <unfinished ...>
+1688820 <... clone3 resumed>) = 1688821
+1688821 <... execve resumed>) = 0
+1688821 connect(3, {sa_family=AF_INET, sin_port=htons(5672),
+                sin_addr=inet_addr("127.0.0.1")}, 16)
+        = -1 EINPROGRESS (Operation now in progress)
+1688820 wait4(1688821,  <unfinished ...>
+1688821 +++ killed by SIGKILL +++
+1688820 <... wait4 resumed>NULL, 0, NULL) = 1688821
+\end{terminal}
+
+\subsection{Запуск и завершение процесса 1688821}
+При выполнении \fn{posix_spawn} вызов \fn{clone3} создаёт процесс 1688821. В отличие от ЛР №3, среди флагов нет \fn{CLONE_THREAD}. В дочернем процессе \fn{execve} загружает программу \fn{worker}, сохраняя PID. Аргумент \fn{1688820} задаёт PID менеджера.
+
+В \fn{worker.c} на строке 97 узел вызывает \fn{open_bus}. Через \fn{connect_broker} библиотека начинает соединение с локальным брокером на порту 5672. Результат \fn{EINPROGRESS} у \fn{connect} означает, что неблокирующее подключение ещё выполняется. Готовность узел сообщает позже, отправляя символ \fn{R} (\fn{worker.c}, строка 101).
+
+После команды \fn{quit} менеджер вызывает \fn{remove_slot} (\fn{manager.c}, строка 447). Сигнал \fn{SIGKILL} завершает процесс. Вызову \fn{waitpid} в этой трассе соответствует \fn{wait4}, который возвращает PID 1688821. Он совпадает с результатом \fn{clone3}.
+
+\note{В ЛР №6–8 трассу записали с фильтром по системным вызовам. Вызов \fn{kill} виден в коде, а в журнале зафиксировано завершение процесса по сигналу \fn{SIGKILL}.}
+
+\clearpage
+\section{Сводная таблица системных вызовов}
+Названия 15 вызовов ведут к соответствующим страницам руководства Linux.
+
+\begingroup
 \small
-\begin{tabularx}{\linewidth}{|P{3.1cm}|P{6.3cm}|L|}
-\hline
-\thead{Группа} & \thead{Вызовы и число} & \thead{Назначение}\tabularnewline \hline
-Запуск и завершение & \texttt{execve} (1), \texttt{exit\_group} (1) & Запуск программы и завершение с кодом 0. \\ \hline
-Файлы и библиотеки & \texttt{openat} (11), \texttt{read} (14), \texttt{pread64} (2), \texttt{close} (17), \texttt{lseek} (3), \texttt{access} (2) & Загрузка библиотек и чтение конфигурации, баз пользователей, групп и часового пояса. \\ \hline
-Каталог и метаданные & \texttt{getdents64} (2), \texttt{statx} (3), \texttt{fstat} (14), \texttt{newfstatat} (3), \texttt{statfs} (2), \texttt{lgetxattr} (3), \texttt{listxattr} (3) & Перечисление каталога, получение свойств файлов и проверка атрибутов файловой системы. \\ \hline
-Память & \texttt{brk} (3), \texttt{mmap} (17), \texttt{mprotect} (5), \texttt{munmap} (1) & Выделение памяти процесса, отображение библиотек и изменение защиты страниц. \\ \hline
-Вывод & \texttt{write} (1), \texttt{ioctl} (1) & Запись списка в stdout и проверка, является ли stdout терминалом. \\ \hline
-Служба имён & \texttt{socket} (4), \texttt{connect} (4) & Попытки обратиться к локальному сокету nscd; затем читаются системные базы имён. \\ \hline
-Среда выполнения & \texttt{arch\_prctl}, \texttt{set\_tid\_address}, \texttt{set\_robust\_list}, \texttt{rseq}, \texttt{prlimit64}, \texttt{getrandom} (по 1) & Инициализация состояния потока и служебных данных среды выполнения. \\ \hline
+\renewcommand{\arraystretch}{1.36}
+\setlength{\tabcolsep}{6pt}
+\rowcolors{2}{pale}{white}
+\begin{tabularx}{\linewidth}{P{2.25cm}P{2.05cm}L}
+\rowcolor{ink}
+\textcolor{white}{\textbf{Вызов}} & \textcolor{white}{\textbf{ЛР}} & \textcolor{white}{\textbf{Назначение в программе}}\\
+\manual{pipe}{pipe2} & 2 & Создаёт канал с концами для чтения и записи.\\
+\manual{dup}{dup2} & 2 & Перенаправляет стандартный ввод на канал.\\
+\manual{write}{write} & 2, 4, 5 & Записывает данные в канал, файл или журнал.\\
+\manual{read}{read} & 2 & Читает байты из канала. В конце потока возвращает 0.\\
+\manual{clone}{clone3} & 3, 6–8 & В зависимости от флагов создаёт рабочий поток свёртки или отдельный процесс узла.\\
+\manual{futex}{futex} & 3 & Позволяет потоку ждать завершения вычислений без активного опроса памяти.\\
+\manual{truncate}{ftruncate} & 4 & Меняет размер файла под очередную строку.\\
+\manual{mmap}{mmap} & 4, 5 & Отображает файл в память для обмена данными или загрузки библиотеки.\\
+\manual{munmap}{munmap} & 4, 5 & Удаляет отображение из адресного пространства.\\
+\manual{kill}{kill} & 4, 6–8 & Посылает процессу сигнал готовности данных или принудительного завершения.\\
+\manual{open}{openat} & 5 & Открывает файл библиотеки по относительному пути.\\
+\manual{close}{close} & 5 & Освобождает дескриптор открытого файла.\\
+\manual{execve}{execve} & 6–8 & Загружает программу узла в дочерний процесс.\\
+\manual{connect}{connect} & 6–8 & Начинает установку TCP-соединения с брокером RabbitMQ.\\
+\manual{wait4}{wait4} & 6–8 & Ждёт завершения дочернего процесса и возвращает его PID.\\
 \end{tabularx}
-\end{table}
+\endgroup
 
-В трассе \texttt{openat} открывает исследуемый каталог, а \texttt{getdents64} возвращает записи каталога; следующий вызов \texttt{getdents64} возвращает 0, показывая конец списка. Вызовы \texttt{statx} получают метаданные элементов для подробного формата. Для вывода имён владельцев и групп \texttt{ls} обращается к NSS и читает системные базы. Итоговая строка записывается через \texttt{write} в файловый дескриптор 1.
+\subsection{Общие выводы}
+В ЛР №2 и №4 сумма чисел в первой строке равна 6. В ЛР №2 родитель передал шесть байт через канал одним вызовом \fn{write}. В ЛР №4 он скопировал семь байт с учётом завершающего нуля в отображённую область и отправил сигнал о готовности. В трассе видны создание и снятие отображения. Для копирования строки через \fn{memcpy} отдельный системный вызов не потребовался.
 
-Ожидаемые нефатальные ошибки: \texttt{ENOENT} при проверке необязательного файла и сокета nscd. Запрос отсутствующей метки SELinux дал \texttt{ENODATA}, а проверка перенаправленного stdout -- \texttt{ENOTTY}. Программа всё равно вывела список и завершилась успешно.
-
-\section{Сводка по лабораторным работам}
-\paragraph{№2. Неименованный канал.} Родитель создаёт канал вызовом \texttt{pipe2}. Дочерний процесс связывает его конец чтения со стандартным вводом через \texttt{dup2} и запускает программу обработки через \texttt{execve}. Через канал передаются строки чисел. Суммы дочерняя программа пишет в файл. Родитель получает статус завершения через \texttt{wait4}.
-\paragraph{№3. Потоки.} Вызов \texttt{clone3} с флагом \texttt{CLONE\_THREAD} создаёт поток в той же группе потоков. Основной поток входит в \texttt{futex} с идентификатором рабочего потока в качестве ожидаемого значения. После завершения рабочего потока ожидание заканчивается. Так в трассе проявляется ожидание в \texttt{pthread\_join}.
-\paragraph{№4. Общая память.} Родитель меняет длину временного файла через \texttt{ftruncate} и отображает его через \texttt{mmap} с флагом \texttt{MAP\_SHARED}. Байты доступны обоим процессам через отображение. Вызовы \texttt{kill} и \texttt{rt\_sigtimedwait} отвечают за уведомление и ожидание готовности.
-\paragraph{№5. Динамические библиотеки.} При переключении реализации загрузчик открывает файл библиотеки через \texttt{openat} и отображает его сегменты через \texttt{mmap}. Участок с машинным кодом получает разрешение \texttt{PROT\_EXEC}. Так по трассе можно установить, какую библиотеку загрузила программа.
-\paragraph{№6--8. Процессы и RabbitMQ.} Менеджер создаёт вычислитель через \texttt{clone3} и \texttt{execve}. Оба процесса вызывают \texttt{connect} для локального порта 5672. В контрольном запуске узел 10 ответил на проверку доступности и нашёл образец \texttt{abra} на позициях 0 и 7 в строке \texttt{abracadabra}. При завершении менеджер дожидается вычислителя через \texttt{wait4}.
-\section{Выводы}
-В профиле \texttt{ls} чтение каталога видно по \texttt{getdents64}, а запросы свойств его элементов --- по \texttt{statx}. В работах №2 и №4 одну задачу обмена решают разные механизмы: в первой данные проходят через дескрипторы канала, во второй процессы читают общие страницы памяти. Один и тот же \texttt{mmap} в работе №5 служит другой цели: загрузке сегментов библиотеки. Назначение вызова определяется его аргументами и местом в последовательности операций.
-\appendixsection{А}{Трасса GNU ls}
-\inputterminal{inc/ls-trace.txt}
-\appendixsection{Б}{Фрагменты трасс лабораторных работ}
-\subsection*{Лабораторная работа 2}
-\inputterminal{inc/pipe.txt}
-\subsection*{Лабораторная работа 3}
-\inputterminal{inc/threads.txt}
-\subsection*{Лабораторная работа 4}
-\inputterminal{inc/mapping.txt}
-\subsection*{Лабораторная работа 5}
-\inputterminal{inc/loader.txt}
-\subsection*{Лабораторная работа 6--8}
-\inputterminal{inc/process.txt}
+Назначение вызова можно определить по аргументам. В ЛР №3 флаг \fn{CLONE_THREAD} отличает рабочий поток от отдельного процесса в ЛР №6–8. В ЛР №5 адрес и длина области показывают, какую библиотеку выгрузил процесс. По одному дескриптору различить библиотеки нельзя. Загрузчик дважды использовал номер 3.
 \end{document}
