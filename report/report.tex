@@ -11,22 +11,17 @@
 
 \hypersetup{pdftitle={ЛР №1. Системные вызовы Linux в лабораторных работах №2–8},
   pdfauthor={\ReportStudent},bookmarksopen=true}
-\definecolor{ink}{HTML}{203B50}
-\definecolor{accent}{HTML}{2C656A}
-\definecolor{pale}{HTML}{EEF3F5}
-\renewcommand{\baselinestretch}{1.08}
+\ifPDFTeX\else
+  \IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}}{}
+  \IfFontExistsTF{DejaVu Sans Mono}{\setmonofont{DejaVu Sans Mono}}{}
+\fi
+\fvset{breaksymbolleft={\textgreater},breakanywheresymbolpre={}}
 \setlength{\emergencystretch}{2em}
-\titleformat{\section}{\Large\bfseries\color{ink}}{}{0pt}{}
-\titleformat{\subsection}{\normalsize\bfseries\color{ink}}{}{0pt}{}
-\newcommand{\fn}[1]{\texttt{\detokenize{#1}}}
-\newcommand{\src}[1]{\par\smallskip{\small\bfseries\color{ink}#1}\par\nobreak}
-\newcommand{\logref}[2]{\par\smallskip{\small\bfseries\color{accent}strace\quad
-  \normalfont\small\fn{#1}\enspace ·\enspace строки #2}\par\nobreak}
-\newcommand{\note}[1]{\vfill{\small\color{ink}\hrule\medskip #1\par}}
+\newcommand{\fn}[1]{{\small\texttt{\detokenize{#1}}}}
+\newcommand{\src}[1]{\par\medskip{\captionof{listing}{#1}}\nopagebreak}
+\newcommand{\logref}[2]{\src{Фрагмент strace (\fn{#1}, строки #2)}}
+\newcommand{\note}[1]{\par\medskip{\small #1\par}}
 \newcommand{\manual}[2]{\href{https://man7.org/linux/man-pages/man2/#1.2.html}{\texttt{#2}}}
-\fvset{framesep=5pt,formatcom=\linespread{1}\selectfont,rulecolor=\color{ink!55}}
-\RecustomVerbatimEnvironment{code}{Verbatim}{fontsize=\footnotesize}
-\RecustomVerbatimEnvironment{terminal}{Verbatim}{fontsize=\footnotesize,rulecolor=\color{accent}}
 
 \begin{document}
 \input{titlepage}
@@ -238,31 +233,29 @@
 \section{Сводная таблица системных вызовов}
 Названия 15 вызовов ведут к соответствующим страницам руководства Linux.
 
-\begingroup
+\begin{table}[H]
+\caption{Системные вызовы в лабораторных работах №2–8}
 \small
-\renewcommand{\arraystretch}{1.36}
-\setlength{\tabcolsep}{6pt}
-\rowcolors{2}{pale}{white}
-\begin{tabularx}{\linewidth}{P{2.25cm}P{2.05cm}L}
-\rowcolor{ink}
-\textcolor{white}{\textbf{Вызов}} & \textcolor{white}{\textbf{ЛР}} & \textcolor{white}{\textbf{Назначение в программе}}\\
-\manual{pipe}{pipe2} & 2 & Создаёт канал с концами для чтения и записи.\\
-\manual{dup}{dup2} & 2 & Перенаправляет стандартный ввод на канал.\\
-\manual{write}{write} & 2, 4, 5 & Записывает данные в канал, файл или журнал.\\
-\manual{read}{read} & 2 & Читает байты из канала. В конце потока возвращает 0.\\
-\manual{clone}{clone3} & 3, 6–8 & В зависимости от флагов создаёт рабочий поток свёртки или отдельный процесс узла.\\
-\manual{futex}{futex} & 3 & Позволяет потоку ждать завершения вычислений без активного опроса памяти.\\
-\manual{truncate}{ftruncate} & 4 & Меняет размер файла под очередную строку.\\
-\manual{mmap}{mmap} & 4, 5 & Отображает файл в память для обмена данными или загрузки библиотеки.\\
-\manual{munmap}{munmap} & 4, 5 & Удаляет отображение из адресного пространства.\\
-\manual{kill}{kill} & 4, 6–8 & Посылает процессу сигнал готовности данных или принудительного завершения.\\
-\manual{open}{openat} & 5 & Открывает файл библиотеки по относительному пути.\\
-\manual{close}{close} & 5 & Освобождает дескриптор открытого файла.\\
-\manual{execve}{execve} & 6–8 & Загружает программу узла в дочерний процесс.\\
-\manual{connect}{connect} & 6–8 & Начинает установку TCP-соединения с брокером RabbitMQ.\\
-\manual{wait4}{wait4} & 6–8 & Ждёт завершения дочернего процесса и возвращает его PID.\\
+\begin{tabularx}{\linewidth}{|P{2.25cm}|P{2.05cm}|L|}
+\hline
+\thead{Вызов} & \thead{ЛР} & \thead{Назначение в программе} \\ \hline
+\manual{pipe}{pipe2} & 2 & Создаёт канал с концами для чтения и записи. \\ \hline
+\manual{dup}{dup2} & 2 & Перенаправляет стандартный ввод на канал. \\ \hline
+\manual{write}{write} & 2, 4, 5 & Записывает данные в канал, файл или журнал. \\ \hline
+\manual{read}{read} & 2 & Читает байты из канала. В конце потока возвращает 0. \\ \hline
+\manual{clone}{clone3} & 3, 6–8 & В зависимости от флагов создаёт рабочий поток свёртки или отдельный процесс узла. \\ \hline
+\manual{futex}{futex} & 3 & Позволяет потоку ждать завершения вычислений без активного опроса памяти. \\ \hline
+\manual{truncate}{ftruncate} & 4 & Меняет размер файла под очередную строку. \\ \hline
+\manual{mmap}{mmap} & 4, 5 & Отображает файл в память для обмена данными или загрузки библиотеки. \\ \hline
+\manual{munmap}{munmap} & 4, 5 & Удаляет отображение из адресного пространства. \\ \hline
+\manual{kill}{kill} & 4, 6–8 & Посылает процессу сигнал готовности данных или принудительного завершения. \\ \hline
+\manual{open}{openat} & 5 & Открывает файл библиотеки по относительному пути. \\ \hline
+\manual{close}{close} & 5 & Освобождает дескриптор открытого файла. \\ \hline
+\manual{execve}{execve} & 6–8 & Загружает программу узла в дочерний процесс. \\ \hline
+\manual{connect}{connect} & 6–8 & Начинает установку TCP-соединения с брокером RabbitMQ. \\ \hline
+\manual{wait4}{wait4} & 6–8 & Ждёт завершения дочернего процесса и возвращает его PID. \\ \hline
 \end{tabularx}
-\endgroup
+\end{table}
 
 \subsection{Общие выводы}
 В ЛР №2 и №4 сумма чисел в первой строке равна 6. В ЛР №2 родитель передал шесть байт через канал одним вызовом \fn{write}. В ЛР №4 он скопировал семь байт с учётом завершающего нуля в отображённую область и отправил сигнал о готовности. В трассе видны создание и снятие отображения. Для копирования строки через \fn{memcpy} отдельный системный вызов не потребовался.
